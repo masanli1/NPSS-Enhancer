@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.5.0 — 2026-11-29
+
+**C 加速**：把最热的 `extremum_position` 用 C 重写，端到端约 **2×**。
+
+- `GUI/extremum.c`：与 numpy 版**逐字节一致**（一致性测试 0 处不一致）
+- `GUI/build_extremum.sh`：一条命令编译（macOS 出 .dylib，其他出 .so）
+- `GUI/fast_c.py`：ctypes 加载 + 运行时替换，找不到库时自动退回纯 Python
+- 单核该函数 6.5×；端到端实测：Mac 1.98×、服务器 2.35×
+- 打包版启动时自动启用（启动日志会打印「C 加速: 已启用」）
+
+
 ## 3.4.0 — 2026-11-20
 
 - **新增极速档位 `fast="turbo"`：约 3 倍速.** 原来 `fast` 只有布尔值，
