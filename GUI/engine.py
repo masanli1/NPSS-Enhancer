@@ -195,19 +195,60 @@ def mux_video(video, audio, out, log=None):
     }.get(ext, ["-c:v", "libx264", "-crf", "18", "-preset", "medium"])
     copy_ok = ext in {".mp4", ".m4v", ".mov", ".mkv", ".flv", ".ts",
                       ".m2ts", ".3gp", ".3g2", ".f4v", ".mxf"}
-    if copy_ok:
-        try:
-            run_ffmpeg(["-i", video, "-i", audio,
-                        "-map", "0:v:0", "-map", "1:a:0",
-                        "-c:v", "copy"] + acodec + ["-shortest", out], log)
-            return out
-        except RuntimeError:
-            if log:
-                log("视频流复制失败，改为重编码 %s……" % ext)
-    run_ffmpeg(["-i", video, "-i", audio,
-                "-map", "0:v:0", "-map", "1:a:0"] + vcodec + acodec +
-               ["-shortest", out], log)
-    return out
+    # 原子写入：先写 .part，成功后再改名。
+    # 直接写目标文件时，一旦中途被关闭/杀掉，会留下没有 moov atom 的半截 mp4，
+    # 播放器表现为"中间有一段没声音"。
+    # 注意：必须保留原扩展名，否则 ffmpeg 猜不出封装格式（.part 会被判为未知格式）
+    _stem, _ext = os.path.splitext(out)
+    part = _stem + "_part" + (_ext or ".mp4")
+    try:
+        if copy_ok:
+            try:
+                if log:
+                    log("写入视频（复制画面流，可能需要一会儿）……")
+                run_ffmpeg(["-i", video, "-i", audio,
+                            "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy"] + acodec + ["-shortest", part], log)
+                _finalize(part, out)
+                if log:
+                    log("视频写入完成")
+                return out
+            except RuntimeError:
+                if log:
+                    log("视频流复制失败，改为重编码 %s……" % ext)
+        if log:
+            log("写入视频（重编码画面，较慢）……")
+        run_ffmpeg(["-i", video, "-i", audio,
+                    "-map", "0:v:0", "-map", "1:a:0"] + vcodec + acodec +
+                   ["-shortest", part], log)
+        _finalize(part, out)
+        if log:
+            log("视频写入完成")
+        return out
+    finally:
+        # 半截文件不留在目标位置
+        if os.path.exists(part):
+            try:
+                os.unlink(part)
+            except OSError:
+                pass
+
+
+def _finalize(part, out):
+    """校验并原子改名；没有 moov atom 视为失败"""
+    try:
+        size = os.path.getsize(part)
+    except OSError:
+        raise RuntimeError("写入失败：没有生成文件")
+    if size < 1024:
+        raise RuntimeError("写入失败：文件过小")
+    with open(part, "rb") as fh:
+        head = fh.read(64)
+        fh.seek(max(0, size - 1024 * 1024))
+        tail = fh.read()
+    if b"moov" not in head and b"moov" not in tail:
+        raise RuntimeError("写入失败：容器不完整（缺 moov）")
+    os.replace(part, out)
 
 
 def _process_chunk(args):
