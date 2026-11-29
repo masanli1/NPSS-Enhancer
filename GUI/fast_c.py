@@ -13,12 +13,16 @@ import sys
 _LIB = None
 _ORIG = None
 _ENABLED = False
+LAST_ERROR = ""
 
 
 def _candidates():
     here = os.path.dirname(os.path.abspath(__file__))
-    # 打包后（PyInstaller）资源在 _MEIPASS
     roots = [getattr(sys, "_MEIPASS", ""), here, os.getcwd()]
+    # PyInstaller onedir：可执行文件在 Contents/MacOS，资源在 ../Frameworks 与 ../Resources
+    exe = os.path.dirname(os.path.abspath(sys.executable))
+    for sub in ("../Frameworks", "../Resources", "Frameworks", "Resources"):
+        roots.append(os.path.normpath(os.path.join(exe, sub)))
     names = ["libextremum.dylib", "libextremum.so", "extremum.dll"]
     for r in roots:
         if not r:
@@ -34,18 +38,22 @@ def available() -> bool:
 
 
 def _load():
-    global _LIB
+    global _LIB, LAST_ERROR
     if _LIB is not None:
         return _LIB
+    errs = []
     for p in _candidates():
         try:
             lib = ctypes.CDLL(p)
             lib.extremum_position_c.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
                                                 ctypes.c_int, ctypes.c_int]
             _LIB = lib
+            LAST_ERROR = ""
             return lib
-        except Exception:
+        except Exception as e:
+            errs.append("%s: %s" % (p, e))
             continue
+    LAST_ERROR = " | ".join(errs[:2]) if errs else "找不到 libextremum 库"
     return None
 
 
@@ -88,6 +96,8 @@ def uninstall() -> None:
 
 
 def status() -> str:
+    if _ENABLED:
+        return "已启用"
     if not available():
         return "不可用（未找到库）"
-    return "已启用" if _ENABLED else "可用未启用"
+    return "可用未启用" + (("：" + LAST_ERROR) if LAST_ERROR else "")
